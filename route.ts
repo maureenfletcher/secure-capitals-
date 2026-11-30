@@ -1,27 +1,19 @@
 import { NextResponse } from "next/server";
 import { db } from "@/db";
-import { announcements } from "@/db/schema";
-import { eq } from "drizzle-orm";
-import { adminGuard, adminErr } from "@/lib/admin";
+import { orders } from "@/db/schema";
+import { eq, and } from "drizzle-orm";
+import { getSessionUser } from "@/lib/auth";
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  const guard = await adminGuard();
-  if ("error" in guard) return guard.error;
   try {
+    const user = await getSessionUser();
+    if (!user) return NextResponse.json({ ok: false, error: "Not authenticated" }, { status: 401 });
     const { id } = await params;
-    const aid = parseInt(id, 10);
-    const body = await req.json();
-    const action = body?.action;
-    if (action === "delete") {
-      await db.delete(announcements).where(eq(announcements.id, aid));
-      return NextResponse.json({ ok: true });
-    }
-    if (action === "toggle") {
-      const [row] = await db.select().from(announcements).where(eq(announcements.id, aid)).limit(1);
-      if (!row) return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
-      await db.update(announcements).set({ active: !row.active }).where(eq(announcements.id, aid));
-      return NextResponse.json({ ok: true });
-    }
-    return NextResponse.json({ ok: false, error: "Unknown action" }, { status: 400 });
-  } catch (e) { return adminErr(e); }
+    const [ord] = await db.select().from(orders).where(and(eq(orders.id, parseInt(id, 10)), eq(orders.userId, user.id), eq(orders.status, "open"))).limit(1);
+    if (!ord) return NextResponse.json({ ok: false, error: "Order not found" }, { status: 404 });
+    await db.update(orders).set({ status: "cancelled" }).where(eq(orders.id, ord.id));
+    return NextResponse.json({ ok: true, message: "Order cancelled" });
+  } catch (e: any) {
+    return NextResponse.json({ ok: false, error: e?.message || "Failed" }, { status: 500 });
+  }
 }
